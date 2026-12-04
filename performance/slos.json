@@ -1,0 +1,5 @@
+{
+  "p95_ms": 500,
+  "max_error_rate": 0.01,
+  "integrity": ["no_negative_balances", "no_duplicate_idempotent_debits", "money_conservation"]
+}

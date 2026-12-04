@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "qa": {
+      "type": "stdio",
+      "command": ".venv/bin/python",
+      "args": ["mcp_server/qa_mcp_server.py"],
+      "env": {
+        "QA_REPO_ROOT": ".",
+        "QA_DB_PATH": "data/bank.db",
+        "QA_REPORTS_DIR": "reports"
+      }
+    }
+  }
+}

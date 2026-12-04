@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Login · Transferencias</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 360px; margin: 4rem auto; }
+    form { display: grid; gap: .75rem; }
+    .toast { padding: .75rem; border-radius: 6px; background: #fde8e8; color: #9b1c1c; }
+    .toast:empty { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Portal de Transferencias</h1>
+  <form id="login-form">
+    <label>Usuario <input name="username" data-testid="username" autocomplete="username" required></label>
+    <label>Contraseña <input name="password" type="password" data-testid="password" required></label>
+    <button type="submit" data-testid="login-submit">Ingresar</button>
+  </form>
+  <div class="toast" role="alert" data-testid="toast"></div>
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const toast = document.querySelector("[data-testid=toast]");
+      toast.textContent = "";
+      const credentials = Object.fromEntries(new FormData(event.target));
+      try {
+        const res = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(credentials),
+        });
+        if (!res.ok) throw new Error("Credenciales inválidas");
+        const data = await res.json();
+        sessionStorage.setItem("token", data.access_token);
+        sessionStorage.setItem("accounts", JSON.stringify(data.accounts));
+        location.href = "/transfers";
+      } catch (error) {
+        toast.textContent = error.message;
+      }
+    });
+  </script>
+</body>
+</html>

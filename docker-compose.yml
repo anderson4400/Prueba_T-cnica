@@ -1,0 +1,32 @@
+x-app: &app
+  build: .
+  image: qa-bank:local
+  env_file: .env
+  environment:
+    DB_PATH: /data/bank.db
+    BASE_URL: http://sut:8000
+    TARGET_HOST: http://sut:8000
+  volumes:
+    - data:/data
+    - ./reports:/app/reports
+
+services:
+  sut:
+    <<: *app
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  qa:
+    <<: *app
+    profiles: ["qa"]
+    depends_on:
+      sut:
+        condition: service_healthy
+    command: pytest tests/api tests/e2e -n auto
+
+volumes:
+  data:

@@ -1,0 +1,91 @@
+# OCI DevOps Build Pipeline — Managed Build stage (runner en subred privada, ver OCI_CICD.md).
+# Secretos: OCI Vault (vaultVariables). Auth a OCI: Resource Principal del build (sin API keys).
+version: 0.1
+component: build
+timeoutInSeconds: 3600
+runAs: root
+shell: bash
+
+env:
+  variables:
+    COMPOSE_PROJECT_NAME: "qa-bank"
+    REPORTS_BUCKET: "qa-reports"
+  vaultVariables:
+    JWT_SECRET: "ocid1.vaultsecret.oc1.iad.<jwt-secret-ocid>"
+    SEED_PASSWORD: "ocid1.vaultsecret.oc1.iad.<seed-password-ocid>"
+  exportedVariables:
+    - IMAGE_TAG
+
+steps:
+  - type: Command
+    name: "1. Lint & Static Checks"
+    timeoutInSeconds: 600
+    command: |
+      set -euo pipefail
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      export IMAGE_TAG="${OCI_BUILD_RUN_ID:0:12}"
+      python3 -m venv /tmp/lint && /tmp/lint/bin/pip install -q ruff==0.17.6
+      /tmp/lint/bin/ruff check .
+      /tmp/lint/bin/python scripts/ai_harness_gate.py --skip-smoke --format json
+
+  - type: Command
+    name: "2. Build & Start SUT (healthcheck)"
+    timeoutInSeconds: 900
+    command: |
+      set -euo pipefail
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      # .env efímero en el runner: valores no secretos del ejemplo + secretos inyectados desde Vault.
+      grep -v -E '^(JWT_SECRET|SEED_PASSWORD)=' .env.example > .env
+      printf 'JWT_SECRET=%s\nSEED_PASSWORD=%s\n' "${JWT_SECRET}" "${SEED_PASSWORD}" >> .env
+      mkdir -p reports
+      docker compose build
+      docker compose up -d --wait sut
+      docker tag qa-bank:local "qa-bank:${IMAGE_TAG}"
+
+  - type: Command
+    name: "3. Playwright API + E2E headless (paralelo)"
+    timeoutInSeconds: 1200
+    command: |
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      docker compose run --rm qa pytest tests/api tests/e2e -n auto || echo "playwright" >> reports/failed_stages
+
+  - type: Command
+    name: "4. Locust Smoke Load Test + SLO Gate"
+    timeoutInSeconds: 900
+    command: |
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      docker compose run --rm -e LOCUST_USERS=20 -e LOCUST_SPAWN_RATE=5 -e LOCUST_RUN_TIME=60s qa \
+        locust -f performance/locustfile.py --headless --only-summary \
+        --html reports/locust.html --csv reports/locust || echo "locust" >> reports/failed_stages
+
+  - type: Command
+    name: "5. AI Harness & MCP Contract Gate"
+    timeoutInSeconds: 900
+    command: |
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      docker compose run --rm qa pytest tests/evals tests/mcp \
+        --junitxml reports/evals-junit.xml --html reports/evals.html || echo "ai_mcp" >> reports/failed_stages
+
+  - type: Command
+    name: "6. Publish Artifacts"
+    timeoutInSeconds: 600
+    command: |
+      cd "${OCI_PRIMARY_SOURCE_DIR}"
+      docker compose logs sut > reports/sut.log 2>&1 || true
+      docker compose down -v
+      rm -f .env
+      tar -czf qa-reports.tar.gz reports
+      oci os object bulk-upload --auth resource_principal --bucket-name "${REPORTS_BUCKET}" \
+        --src-dir reports --object-prefix "runs/${OCI_BUILD_RUN_ID}/" --overwrite
+      if [ -s reports/failed_stages ]; then
+        echo "Quality gates fallidos: $(tr '\n' ' ' < reports/failed_stages)"
+        exit 1
+      fi
+
+outputArtifacts:
+  - name: qa_reports
+    type: BINARY
+    location: ${OCI_PRIMARY_SOURCE_DIR}/qa-reports.tar.gz
+  - name: qa_bank_image
+    type: DOCKER_IMAGE
+    location: qa-bank:${IMAGE_TAG}

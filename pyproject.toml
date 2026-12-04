@@ -1,0 +1,22 @@
+[project]
+name = "qa-bank-sdet"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "S311", "S603"]  # S603: subprocess siempre con lista, shell=True lo bloquea AH009
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = """
+  --tracing=retain-on-failure --screenshot=only-on-failure --output=reports/playwright
+  --html=reports/report.html --self-contained-html --junitxml=reports/junit.xml
+"""

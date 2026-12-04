@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Transferencias</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; }
+    form { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+    .toast { padding: .75rem; border-radius: 6px; margin-bottom: 1rem; }
+    .toast:empty { display: none; }
+    .toast[data-status=success] { background: #def7ec; color: #03543f; }
+    .toast[data-status=error] { background: #fde8e8; color: #9b1c1c; }
+  </style>
+</head>
+<body>
+  <h1>Transferencias</h1>
+  <div class="toast" role="alert" data-testid="toast"></div>
+  <p>Saldo: <strong data-testid="balance">—</strong> <span data-testid="balance-currency"></span></p>
+
+  <form id="transfer-form" novalidate>
+    <label>Cuenta origen <select name="from_account" data-testid="from-account"></select></label>
+    <label>Cuenta destino <input name="to_account" data-testid="to-account" required></label>
+    <label>Monto <input name="amount" data-testid="amount" inputmode="decimal" required></label>
+    <label>Moneda
+      <select name="currency" data-testid="currency">
+        <option>DOP</option>
+        <option>USD</option>
+      </select>
+    </label>
+    <button type="submit" data-testid="submit-transfer">Transferir</button>
+  </form>
+
+  <h2>Historial reciente</h2>
+  <ul data-testid="history"></ul>
+
+  <script>
+    const token = sessionStorage.getItem("token");
+    if (!token) location.href = "/login";
+    const accounts = JSON.parse(sessionStorage.getItem("accounts") || "[]");
+    const $ = (id) => document.querySelector(`[data-testid=${id}]`);
+    const auth = { Authorization: `Bearer ${token}` };
+
+    function showToast(status, message) {
+      $("toast").dataset.status = status;
+      $("toast").textContent = message;
+    }
+
+    function errorMessage(res, body) {
+      if (res.status >= 500) return "Error del servidor: la transferencia no se realizó. Intenta de nuevo.";
+      const detail = body && body.detail;
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) return "Datos inválidos: revisa el monto (ej. 250.50) y la moneda.";
+      return "No se pudo completar la transferencia.";
+    }
+
+    async function loadAccount() {
+      const accountId = $("from-account").value;
+      const res = await fetch(`/api/v1/accounts/${accountId}`, { headers: auth });
+      if (accountId !== $("from-account").value) return;
+      if (!res.ok) return showToast("error", "No se pudo cargar la cuenta.");
+      const data = await res.json();
+      $("balance").textContent = data.balance;
+      $("balance-currency").textContent = data.currency;
+      $("history").replaceChildren(...data.transfers.map((t) => {
+        const li = document.createElement("li");
+        li.dataset.testid = "history-item";
+        li.textContent = `${t.from_account} → ${t.to_account}: ${t.amount} ${t.currency} (comisión ${t.fee})`;
+        return li;
+      }));
+    }
+
+    $("from-account").replaceChildren(...accounts.map((id) => new Option(id, id)));
+    $("from-account").addEventListener("change", loadAccount);
+
+    document.getElementById("transfer-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("submit-transfer");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      button.disabled = true;
+      $("toast").textContent = "";
+      try {
+        const res = await fetch("/api/v1/transfers", {
+          method: "POST",
+          headers: { ...auth, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify(Object.fromEntries(new FormData(event.target))),
+          signal: controller.signal,
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) return showToast("error", errorMessage(res, body));
+        showToast("success", `Transferencia completada: ${body.amount} ${body.currency} + comisión ${body.fee}`);
+        await loadAccount();
+      } catch {
+        showToast("error", "Sin respuesta del servidor: la transferencia no se confirmó.");
+      } finally {
+        clearTimeout(timer);
+        button.disabled = false;
+      }
+    });
+
+    if (accounts.length) loadAccount();
+  </script>
+</body>
+</html>
