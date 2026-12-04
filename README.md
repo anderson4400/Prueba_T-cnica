@@ -2,6 +2,8 @@
 
 Mini-SUT (FastAPI + SQLite + UI HTML/JS) y estrategia de calidad completa en Python: Playwright (UI + API + DB), Locust con SLO gate, AI Harness (gate + evals), servidor MCP de QA y pipeline para OCI DevOps.
 
+> 📘 **¿Primera vez en el proyecto?** Lee [`APRENDER_TODO.md`](APRENDER_TODO.md): explica cada archivo, etapa por etapa, y dónde tocar para cada tipo de cambio.
+
 | Reto | Entregable |
 |------|------------|
 | 1 | [`AUDIT.md`](AUDIT.md) |
